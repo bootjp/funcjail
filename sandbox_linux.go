@@ -62,9 +62,6 @@ func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
 			syscall.CLONE_NEWIPC |
 			syscall.CLONE_NEWUTS,
 
-		// Do not allow escalation inside the user namespace.
-		NoNewPrivs: true,
-
 		UidMappings: []syscall.SysProcIDMap{
 			{ContainerID: 0, HostID: os.Getuid(), Size: 1},
 		},
@@ -94,6 +91,9 @@ func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
 // ワーカーの実装（Linux用）
 func runWorker() {
 	runtime.GOMAXPROCS(1)
+
+	// Best-effort: prevent gaining new privileges inside the user namespace.
+	_, _ = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 
 	jailDir := os.Getenv("SANDBOX_JAIL")
 	if err := syscall.Chdir(jailDir); err != nil {
