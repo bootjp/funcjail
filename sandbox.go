@@ -44,8 +44,8 @@ func New(cfg Config) *Sandbox {
 	}
 
 	if os.Getenv("SANDBOX_WORKER") == "1" {
-		runWorker() // OSごとのファイルで定義された関数を呼ぶ
-		// runWorker内でexitしない場合の安全策
+		runWorker() // Call the function defined in the OS-specific file
+		// Safety net in case runWorker does not exit
 		os.Exit(0)
 	}
 	return &Sandbox{config: cfg}

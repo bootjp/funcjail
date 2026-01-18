@@ -16,7 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Run の実装（Linux用）
+// Run implementation (for Linux)
 func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
 	selfExe, err := os.Executable()
 	if err != nil {
@@ -53,7 +53,7 @@ func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	// ★ Linux専用のフィールドなので、Linuxビルド時のみ認識される
+	// Note: This field is Linux-specific, so it is only recognized during Linux builds.
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: syscall.CLONE_NEWUSER |
 			syscall.CLONE_NEWNS |
@@ -88,7 +88,7 @@ func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// ワーカーの実装（Linux用）
+// Worker implementation (for Linux)
 func runWorker() {
 	runtime.GOMAXPROCS(1)
 

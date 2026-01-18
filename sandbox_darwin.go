@@ -8,65 +8,76 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"text/template"
 
 	"golang.org/x/sys/unix"
 )
 
-// macOS用のサンドボックスプロファイル (Scheme形式)
-// deny default の上で、Goランタイムに必要な最低限の読み取りと自プロセス実行のみを許可。
+// macOS Sandbox Profile (Scheme format)
+// Base on system.sb but prohibit dangerous operations (network, arbitrary file writes).
+// Write permission to temporary directories is required for the Go runtime to operate.
 const sandboxProfileTemplate = `
 (version 1)
 (deny default)
+(import "system.sb")
 
-;; ネットワークを遮断
+;; Block network
 (deny network*)
 
-;; /dev 出力のみ許可
-(allow file-write* (literal "/dev/stdout")
+;; Default deny file writes (overrides system.sb permissions)
+(deny file-write*)
+
+;; Allow only necessary writes
+(allow file-write*
+    (literal "/dev/stdout")
     (literal "/dev/stderr")
     (literal "/dev/null")
     (literal "/dev/zero")
-    (literal "/dev/urandom"))
+    (literal "/dev/urandom")
+    (subpath "/tmp")
+    (subpath "/private/tmp")
+    (subpath "/var/folders")) ;; macOS temporary directories
 
-;; Go ランタイムと自身の実行に必要な読み取り/実行のみ許可
+;; Reading is widely allowed by system.sb,
+;; but explicit permission is sometimes required for self-process execution
 (allow file-read* (literal "{{.ExePath}}"))
-(allow file-read* (subpath "/System"))
-(allow file-read* (subpath "/usr"))
-(allow file-read-metadata (subpath "/"))
-
-;; 自プロセスのみ実行可
 (allow process-exec (literal "{{.ExePath}}"))
 
-;; シグナル送信の許可 (プロセス終了処理用)
+;; Allow signals
 (allow signal (target self))
 `
 
-// Run の実装（macOS用）
+// Run implementation (for macOS)
 func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
 	selfExe, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get executable: %v", err)
 	}
+	// macOS /var is often a symlink to /private/var,
+	// which causes sandbox path matching to fail, so resolve to real path.
+	selfExe, err = filepath.EvalSymlinks(selfExe)
+	if err != nil {
+		return nil, fmt.Errorf("failed to eval symlinks for executable: %v", err)
+	}
 
-	// プロファイルの作成
+	// Create profile
 	var profileBuf bytes.Buffer
 	tmpl := template.Must(template.New("profile").Parse(sandboxProfileTemplate))
 	if err := tmpl.Execute(&profileBuf, map[string]string{"ExePath": selfExe}); err != nil {
 		return nil, fmt.Errorf("failed to create profile: %v", err)
 	}
 
-	// sandbox-exec の存在を確認
+	// Check for sandbox-exec
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		return nil, fmt.Errorf("sandbox-exec not found: %v", err)
 	}
 
-	// sandbox-exec コマンド経由で自身を実行
-	// コマンド: sandbox-exec -p "(profile)" /path/to/myself
+	// Execute self via sandbox-exec command
 	cmd := exec.Command("sandbox-exec", "-p", profileBuf.String(), selfExe)
 
-	// 環境変数を引き継ぎつつ、ワーカーフラグをセット
+	// Set worker flag while inheriting environment variables
 	envExtras := map[string]string{
 		"SANDBOX_WORKER": "1",
 		"SANDBOX_FUNC":   name,
@@ -88,28 +99,23 @@ func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
 		return nil, fmt.Errorf("sandbox start error: %v", err)
 	}
 
-	// 入力送信
+	// Send input
 	go func() {
 		defer stdin.Close()
 		if _, err := stdin.Write(input); err != nil {
-			// Propagate write errors via cmd.Wait stderr; just close.
 			return
 		}
 	}()
 
 	if err := cmd.Wait(); err != nil {
-		// sandbox-exec によって強制終了された場合もエラーになります
 		return nil, fmt.Errorf("execution error: %v, stderr: %s", err, stderr.String())
 	}
 
 	return stdout.Bytes(), nil
 }
 
-// ワーカーの実装（macOS用）
+// Worker implementation (for macOS)
 func runWorker() {
-	// macOSでは chroot を行うには root 権限が必要なため、
-	// ここでは chroot をスキップし、sandbox-exec による制限のみに依存します。
-
 	applyLimitsFromEnv()
 
 	funcName := os.Getenv("SANDBOX_FUNC")
