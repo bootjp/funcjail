@@ -93,7 +93,7 @@ func runWorker() {
 	runtime.GOMAXPROCS(1)
 
 	// Best-effort: prevent gaining new privileges inside the user namespace.
-	_, _ = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+	_ = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 
 	jailDir := os.Getenv("SANDBOX_JAIL")
 	if err := syscall.Chdir(jailDir); err != nil {
