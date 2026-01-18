@@ -15,7 +15,7 @@ func processor(data []byte) ([]byte, error) {
 
 	// 悪意のある動作テスト: ファイル読み込みを試みる
 	if _, err := os.ReadFile("/etc/passwd"); err == nil {
-		return nil, fmt.Errorf("SECURITY ALERT: Read /etc/passwd successfully!")
+		return nil, fmt.Errorf("SECURITY ALERT: read /etc/passwd succeeded")
 	}
 
 	return []byte("Processed: " + strings.ToUpper(s)), nil

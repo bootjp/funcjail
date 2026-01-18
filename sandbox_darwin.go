@@ -9,8 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"syscall"
 	"text/template"
+
+	"golang.org/x/sys/unix"
 )
 
 // macOS用のサンドボックスプロファイル (Scheme形式)
@@ -90,7 +91,10 @@ func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
 	// 入力送信
 	go func() {
 		defer stdin.Close()
-		stdin.Write(input)
+		if _, err := stdin.Write(input); err != nil {
+			// Propagate write errors via cmd.Wait stderr; just close.
+			return
+		}
 	}()
 
 	if err := cmd.Wait(); err != nil {
@@ -124,7 +128,7 @@ func runWorker() {
 		fatal(err)
 	}
 
-	os.Stdout.Write(outputData)
+	_, _ = os.Stdout.Write(outputData)
 	os.Exit(0)
 }
 
@@ -148,16 +152,16 @@ func minimalEnv(extra map[string]string) []string {
 func applyLimitsFromEnv() {
 	if m := os.Getenv("SANDBOX_MEM"); m != "" {
 		if v, err := strconv.ParseUint(m, 10, 64); err == nil && v > 0 {
-			lim := syscall.Rlimit{Cur: v, Max: v}
-			_ = syscall.Setrlimit(syscall.RLIMIT_AS, &lim)
-			_ = syscall.Setrlimit(syscall.RLIMIT_DATA, &lim)
-			_ = syscall.Setrlimit(syscall.RLIMIT_RSS, &lim)
+			lim := unix.Rlimit{Cur: v, Max: v}
+			_ = unix.Setrlimit(unix.RLIMIT_AS, &lim)
+			_ = unix.Setrlimit(unix.RLIMIT_DATA, &lim)
+			_ = unix.Setrlimit(unix.RLIMIT_RSS, &lim)
 		}
 	}
 	if p := os.Getenv("SANDBOX_MAXPROC"); p != "" {
 		if v, err := strconv.ParseUint(p, 10, 64); err == nil && v > 0 {
-			lim := syscall.Rlimit{Cur: v, Max: v}
-			_ = syscall.Setrlimit(syscall.RLIMIT_NPROC, &lim)
+			lim := unix.Rlimit{Cur: v, Max: v}
+			_ = unix.Setrlimit(unix.RLIMIT_NPROC, &lim)
 		}
 	}
 }

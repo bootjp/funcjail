@@ -21,13 +21,17 @@ func ensureDarwinSupported(t *testing.T) {
 	Register(name, func(data []byte) ([]byte, error) { return data, nil })
 	sb := New(Config{MemoryLimitBytes: 64 << 20})
 	if _, err := sb.Run(name, []byte("ok")); err != nil {
+		if strings.Contains(err.Error(), "Operation not permitted") ||
+			strings.Contains(err.Error(), "permission denied") {
+			t.Skipf("sandbox-exec blocked by system policy: %v", err)
+		}
 		t.Fatalf("sandbox probe failed: %v", err)
 	}
 }
 
 func TestEnvIsStrippedDarwin(t *testing.T) {
 	ensureDarwinSupported(t)
-	os.Setenv("SECRET_TOKEN", "super-secret")
+	_ = os.Setenv("SECRET_TOKEN", "super-secret")
 	defer os.Unsetenv("SECRET_TOKEN")
 
 	name := "envcheck_darwin"
@@ -69,7 +73,7 @@ func TestNetworkBlockedDarwin(t *testing.T) {
 		d := net.Dialer{Timeout: 300 * time.Millisecond}
 		conn, err := d.Dial("tcp", "1.1.1.1:80")
 		if err == nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, errors.New("network connection unexpectedly succeeded")
 		}
 		return []byte("ok"), nil
