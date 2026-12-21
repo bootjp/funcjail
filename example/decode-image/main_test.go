@@ -102,3 +102,15 @@ func TestReadDeadlineBeforeWorker(t *testing.T) {
 		t.Fatal("server did not stop reading the incomplete body")
 	}
 }
+
+func TestDecodeImageRejectsInputOverExampleLimit(t *testing.T) {
+	sb := funcjail.New(funcjail.Config{MaxInputBytes: 2 * maxInputBytes})
+	input := bytes.NewReader(make([]byte, maxInputBytes+2))
+	img, err := decodeImage(context.Background(), sb, input)
+	if img != nil || !errors.Is(err, funcjail.ErrInputLimit) {
+		t.Fatalf("expected input limit error before worker start, got %v, %v", img, err)
+	}
+	if input.Len() != 1 {
+		t.Fatalf("the example read past its size probe: %d bytes unread", input.Len())
+	}
+}

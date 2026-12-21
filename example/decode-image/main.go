@@ -76,6 +76,9 @@ func decodeImage(ctx context.Context, sb *funcjail.Sandbox, input io.Reader) (*i
 	if err != nil {
 		return nil, err
 	}
+	if len(encoded) > maxInputBytes {
+		return nil, funcjail.ErrInputLimit
+	}
 	result, err := sb.RunContext(ctx, decodeFunction, encoded)
 	if err != nil {
 		return nil, err

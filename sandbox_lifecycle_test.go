@@ -59,11 +59,31 @@ func ensureSupported(t testing.TB) {
 func workerUnavailable(err error) bool {
 	var startError *os.PathError
 	if errors.As(err, &startError) && startError.Op == "fork/exec" {
-		return errors.Is(startError, os.ErrPermission) ||
-			(startError.Path == "/usr/bin/sandbox-exec" && errors.Is(startError, os.ErrNotExist))
+		return startError.Path == "/usr/bin/sandbox-exec" && errors.Is(startError, os.ErrNotExist)
 	}
 	var exitError *exec.ExitError
 	return errors.As(err, &exitError) && exitError.ExitCode() == workerEnvironmentStatus
+}
+
+func TestWorkerUnavailableDistinguishesStartupErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		err  error
+		want bool
+	}{
+		{"worker permission error", "/tmp/worker", os.ErrPermission, false},
+		{"launcher permission error", "/usr/bin/sandbox-exec", os.ErrPermission, false},
+		{"missing worker binary", "/tmp/worker", os.ErrNotExist, false},
+		{"missing Seatbelt launcher", "/usr/bin/sandbox-exec", os.ErrNotExist, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := fmt.Errorf("start sandbox worker: %w", &os.PathError{Op: "fork/exec", Path: tc.path, Err: tc.err})
+			if got := workerUnavailable(err); got != tc.want {
+				t.Fatalf("workerUnavailable(%v) = %t, want %t", err, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestLifecycle(t *testing.T) {

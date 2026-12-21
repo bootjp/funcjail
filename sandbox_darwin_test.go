@@ -18,6 +18,10 @@ import (
 )
 
 func init() {
+	Register("tempdir_darwin", func([]byte) ([]byte, error) {
+		return []byte(os.TempDir()), nil
+	})
+
 	Register("probe_darwin", func(data []byte) ([]byte, error) { return data, nil })
 
 	Register("envcheck_darwin", func(data []byte) ([]byte, error) {
@@ -140,5 +144,31 @@ func TestSubprocessDeniedDarwin(t *testing.T) {
 	// Do not impose a test-specific RLIMIT_NPROC that could mask the profile.
 	if _, err := New(Config{MaxProcesses: ^uint64(0)}).Run("subprocess_darwin", nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRelativeTempDirectoryDarwin(t *testing.T) {
+	ensureSupported(t)
+	temp := t.TempDir()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(cwd, temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := filepath.EvalSymlinks(temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", relative)
+	output, err := New(Config{}).Run("tempdir_darwin", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(output)
+	if !filepath.IsAbs(got) || filepath.Dir(got) != expected {
+		t.Fatalf("worker TMPDIR = %q, want an absolute path under %q", got, expected)
 	}
 }

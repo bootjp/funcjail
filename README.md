@@ -70,7 +70,7 @@ server := &http.Server{
 }
 ```
 
-For other inputs, including the CLI's stdin, the source controls how long reads can block. The input size limit applies to every reader, and the worker deadline applies to conversion.
+For other inputs, including the CLI's stdin, the source controls how long reads can block. The example applies its 8 MiB input size limit to every reader, and the worker deadline applies to conversion.
 
 The worker checks the pixel count before decoding. It returns the dimensions and straight-alpha pixel bytes. The caller checks both dimensions and the exact byte count before constructing `image.NRGBA`. The compressed image stays in the worker's decoder. The caller receives untrusted pixel data and raw pixels may take more space than the original file.
 
@@ -105,7 +105,7 @@ CGO_ENABLED=0 go test ./...
 SANDBOX_REQUIRE_SUPPORTED=1 CGO_ENABLED=0 go test ./...
 ```
 
-The second command requires the worker to start and exercises the isolation checks. On hosts that block sandbox creation the first command still runs process-independent tests.
+The second command requires the worker to start and exercises the isolation checks. The first command permits skips for specific, recognized environment restrictions. Ambiguous worker startup errors fail the test.
 
 ## License
 
