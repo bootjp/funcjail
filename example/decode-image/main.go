@@ -70,6 +70,7 @@ func decodePixels(encoded []byte) ([]byte, error) {
 	return pixels, nil
 }
 
+// The caller controls input read deadlines. The sandbox deadline starts after the read.
 func decodeImage(ctx context.Context, sb *funcjail.Sandbox, input io.Reader) (*image.NRGBA, error) {
 	encoded, err := io.ReadAll(io.LimitReader(input, maxInputBytes+1))
 	if err != nil {

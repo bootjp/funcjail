@@ -4,10 +4,13 @@ package funcjail
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,6 +40,21 @@ func init() {
 		if err == nil {
 			_ = conn.Close()
 			return nil, errors.New("network connection unexpectedly succeeded")
+		}
+		return []byte("ok"), nil
+	})
+
+	Register("subprocess_darwin", func([]byte) ([]byte, error) {
+		executable, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		cmd := exec.Command(executable, "-test.run", "^$")
+		cmd.Env = []string{}
+		err = cmd.Run()
+		// Seatbelt process-fork denials can surface as EAGAIN.
+		if !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EAGAIN) {
+			return nil, fmt.Errorf("expected subprocess rejection, got %v", err)
 		}
 		return []byte("ok"), nil
 	})
@@ -113,6 +131,14 @@ func TestMemoryLimitEnforcedDarwin(t *testing.T) {
 func TestScratchWritesDeniedDarwin(t *testing.T) {
 	ensureSupported(t)
 	if _, err := New(Config{}).Run("scratch_darwin", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSubprocessDeniedDarwin(t *testing.T) {
+	ensureSupported(t)
+	// Do not impose a test-specific RLIMIT_NPROC that could mask the profile.
+	if _, err := New(Config{MaxProcesses: ^uint64(0)}).Run("subprocess_darwin", nil); err != nil {
 		t.Fatal(err)
 	}
 }

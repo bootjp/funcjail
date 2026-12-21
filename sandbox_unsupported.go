@@ -15,6 +15,6 @@ func (s *Sandbox) workerCommand(context.Context) (*exec.Cmd, func(), error) {
 	return nil, nil, errUnsupported
 }
 
-func runWorker() error { return errUnsupported }
+func prepareWorker() error { return errUnsupported }
 
 func workerResultPipe() *os.File { panic(errUnsupported) }

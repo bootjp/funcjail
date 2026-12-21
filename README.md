@@ -53,15 +53,24 @@ The [image example](example/decode-image/main.go) accepts PNG or JPEG from stdin
 CGO_ENABLED=0 go run ./example/decode-image < input.png
 ```
 
-The application calls `decodeImage` with the request context and an `io.Reader`:
+For HTTP, set the body read deadline at the server. The worker deadline starts after the body has been read.
 
 ```go
-img, err := decodeImage(ctx, sb, request.Body)
-if err != nil {
-    return err
+server := &http.Server{
+    Addr:        ":8080",
+    ReadTimeout: 5 * time.Second,
+    Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        img, err := decodeImage(r.Context(), sb, r.Body)
+        if err != nil {
+            http.Error(w, "image could not be decoded", http.StatusBadRequest)
+            return
+        }
+        fmt.Fprintln(w, img.Bounds())
+    }),
 }
-bounds := img.Bounds()
 ```
+
+For other inputs, including the CLI's stdin, the source controls how long reads can block. The input size limit applies to every reader, and the worker deadline applies to conversion.
 
 The worker checks the pixel count before decoding. It returns the dimensions and straight-alpha pixel bytes. The caller checks both dimensions and the exact byte count before constructing `image.NRGBA`. The compressed image stays in the worker's decoder. The caller receives untrusted pixel data and raw pixels may take more space than the original file.
 
@@ -83,8 +92,8 @@ Sandbox setup failures stop the worker before invoking the function. Worker outp
 | Environment | Requirements and verification |
 | --- | --- |
 | Native Linux | Build with `CGO_ENABLED=0`. The host must permit the worker's namespace and mount operations. Tested in Ubuntu CI and a native Linux ARM64 VM. Worker setup fails when host policy disallows those operations. Ubuntu CI temporarily adjusts AppArmor user-namespace restrictions on its disposable runner for the native isolation test. |
-| macOS | Requires Apple's `sandbox-exec`. The profile denies network access and regular filesystem writes and allows the null device. Read access depends on the OS profile. Intended for local development and tested in macOS CI. Requested address-space limits may be rejected by the OS. |
-| gVisor | An ARM64 pod with non-root execution, `RuntimeDefault` seccomp, a read-only root, and all capabilities dropped rejected worker startup. Keep the outer policy in place and check compatibility on the exact target before adopting. |
+| macOS | Requires Apple's `sandbox-exec`. The profile denies network access, subprocess creation, and regular filesystem writes, and allows the null device. Read access depends on the OS profile. Intended for local development and tested in macOS CI. Requested address-space limits may be rejected by the OS. |
+| gVisor | An ARM64 pod with non-root execution, `RuntimeDefault` seccomp, a read-only root, and all capabilities dropped rejected worker startup. Check compatibility with the exact target policy. Defer adoption wherever worker startup requires relaxing the outer sandbox. |
 | Other operating systems | Worker startup returns an unsupported-platform error. |
 
 Report security concerns via the [security policy](SECURITY.md).

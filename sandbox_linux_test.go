@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -141,6 +142,23 @@ func TestDevNullAvailable(t *testing.T) {
 func TestWorkerPrivileges(t *testing.T) {
 	ensureSupported(t)
 	if _, err := New(Config{}).Run("privileges_linux", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRelativeTempDirectory(t *testing.T) {
+	ensureSupported(t)
+	temp := t.TempDir()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(cwd, temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", relative)
+	if _, err := New(Config{}).Run("probe", []byte("ok")); err != nil {
 		t.Fatal(err)
 	}
 }

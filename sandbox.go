@@ -59,7 +59,14 @@ type Sandbox struct {
 // New initializes a sandbox. In a worker it dispatches the registered function and exits.
 func New(cfg Config) *Sandbox {
 	if os.Getenv("SANDBOX_WORKER") == "1" {
-		if err := runWorker(); err != nil {
+		if err := prepareWorker(); err != nil {
+			fmt.Fprintln(os.Stderr, "sandbox worker setup:", err)
+			if errors.Is(err, errWorkerEnvironment) {
+				os.Exit(workerEnvironmentStatus)
+			}
+			os.Exit(1)
+		}
+		if err := runFunction(); err != nil {
 			if errors.Is(err, ErrOutputLimit) {
 				os.Exit(workerOutputLimitStatus)
 			}
@@ -252,7 +259,10 @@ func runFunction() error {
 const (
 	resultHeaderBytes       = 8
 	workerOutputLimitStatus = 23
+	workerEnvironmentStatus = 24
 )
+
+var errWorkerEnvironment = errors.New("worker environment does not permit isolation")
 
 func isOutputLimit(err error) bool {
 	var exit *exec.ExitError

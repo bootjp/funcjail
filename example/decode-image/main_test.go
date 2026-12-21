@@ -5,10 +5,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -61,5 +66,39 @@ func TestDecodeImage(t *testing.T) {
 				t.Fatalf("PNG pixel = %v, want %v", img.NRGBAAt(0, 0), pixel)
 			}
 		})
+	}
+}
+
+func TestReadDeadlineBeforeWorker(t *testing.T) {
+	sb := funcjail.New(funcjail.Config{})
+	readResult := make(chan error, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := decodeImage(r.Context(), sb, r.Body)
+		readResult <- err
+		http.Error(w, "image could not be decoded", http.StatusBadRequest)
+	}))
+	server.Config.ReadTimeout = 250 * time.Millisecond
+	server.Start()
+	defer server.Close()
+
+	conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprint(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 8\r\n\r\nx"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-readResult:
+		var timeout net.Error
+		if !errors.As(err, &timeout) || !timeout.Timeout() {
+			t.Fatalf("expected body read timeout, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("server did not stop reading the incomplete body")
 	}
 }

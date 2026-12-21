@@ -26,20 +26,25 @@ func applyWorkerLimits() error {
 		if value == 0 {
 			continue
 		}
-		limit := unix.Rlimit{Cur: value, Max: value}
 		var existing unix.Rlimit
 		if err := unix.Getrlimit(entry.resource, &existing); err != nil {
 			return fmt.Errorf("read worker limit %s: %w", entry.name, err)
 		}
-		// Preserve a tighter inherited hard limit.
-		if existing.Max < limit.Max {
-			limit.Cur, limit.Max = existing.Max, existing.Max
+		limit := clampWorkerLimit(existing, value)
+		if limit == existing {
+			continue
 		}
 		if err := unix.Setrlimit(entry.resource, &limit); err != nil {
 			return fmt.Errorf("set worker limit %s: %w", entry.name, err)
 		}
 	}
 	return nil
+}
+
+// Preserve stricter inherited soft and hard limits independently.
+func clampWorkerLimit(inherited unix.Rlimit, requested uint64) unix.Rlimit {
+	hard := min(inherited.Max, requested)
+	return unix.Rlimit{Cur: min(inherited.Cur, hard), Max: hard}
 }
 
 func workerResultPipe() *os.File {

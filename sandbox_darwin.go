@@ -19,6 +19,7 @@ const sandboxProfile = `
 (deny default)
 (import "system.sb")
 (deny network*)
+(deny process-fork)
 (deny file-write*)
 (allow file-write* (literal "/dev/null"))
 (allow file-read* (literal %s))
@@ -61,9 +62,4 @@ func (s *Sandbox) workerCommand(ctx context.Context) (*exec.Cmd, func(), error) 
 	return cmd, cleanup, nil
 }
 
-func runWorker() error {
-	if err := applyWorkerLimits(); err != nil {
-		return err
-	}
-	return runFunction()
-}
+func prepareWorker() error { return applyWorkerLimits() }

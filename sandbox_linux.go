@@ -4,6 +4,7 @@ package funcjail
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,7 +21,11 @@ func (s *Sandbox) workerCommand(ctx context.Context) (*exec.Cmd, func(), error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	jail, err := os.MkdirTemp("", "go-sandbox-")
+	tempDir, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve worker temporary directory: %w", err)
+	}
+	jail, err := os.MkdirTemp(tempDir, "go-sandbox-")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -43,7 +48,7 @@ func (s *Sandbox) workerCommand(ctx context.Context) (*exec.Cmd, func(), error) 
 	}, nil
 }
 
-func runWorker() error {
+func prepareWorker() error {
 	runtime.GOMAXPROCS(1)
 	if err := setupJail(os.Getenv("SANDBOX_JAIL")); err != nil {
 		return fmt.Errorf("set up worker filesystem: %w", err)
@@ -54,7 +59,7 @@ func runWorker() error {
 	if err := dropWorkerPrivileges(); err != nil {
 		return fmt.Errorf("drop worker privileges: %w", err)
 	}
-	return runFunction()
+	return nil
 }
 
 func setupJail(root string) error {
@@ -62,6 +67,9 @@ func setupJail(root string) error {
 		return fmt.Errorf("invalid jail path")
 	}
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return fmt.Errorf("make worker mounts private: %w: %w", errWorkerEnvironment, err)
+		}
 		return fmt.Errorf("make worker mounts private: %w", err)
 	}
 	const restrictedMount = unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC
