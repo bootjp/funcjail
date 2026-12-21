@@ -29,13 +29,19 @@ func main() {
         MaxInputBytes:  4096,
         MaxOutputBytes: 4096,
     })
-    out, err := sb.RunContext(context.Background(), "upcase", []byte("hello"))
+    ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+    defer cancel()
+    out, err := sb.RunContext(ctx, "upcase", []byte("hello"))
     if err != nil {
         log.Fatal(err)
     }
     fmt.Println(string(out))
 }
 ```
+
+Run the checked-in example with `CGO_ENABLED=0 go run ./example`. It prints `HELLO`. This call has a one-second deadline. The sandbox's two-second setting caps any calls with a longer deadline.
+
+Use `errors.Is` to distinguish `sandbox.ErrInputLimit`, `sandbox.ErrOutputLimit`, `context.Canceled`, and `context.DeadlineExceeded`.
 
 Call `New` early in `main` after registration. Workers re-execute the same binary, so trusted code in package initializers and code before `New` also run in the worker. Keep initialization small and avoid opening resources before the worker dispatch. Keep the function name and configuration under application control.
 

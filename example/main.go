@@ -24,7 +24,9 @@ func main() {
 		MaxInputBytes:  4096,
 		MaxOutputBytes: 4096,
 	})
-	out, err := sb.RunContext(context.Background(), "upcase", []byte("hello"))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := sb.RunContext(ctx, "upcase", []byte("hello"))
 	if err != nil {
 		log.Fatal(err)
 	}
