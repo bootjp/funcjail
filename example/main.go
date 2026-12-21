@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/bootjp/go-sandbox"
 )
@@ -18,10 +20,11 @@ func init() {
 
 func main() {
 	sb := sandbox.New(sandbox.Config{
-		MemoryLimitBytes: 128 << 20, // 128 MiB
-		MaxProcesses:     64,
+		Timeout:        2 * time.Second,
+		MaxInputBytes:  4096,
+		MaxOutputBytes: 4096,
 	})
-	out, err := sb.Run("upcase", []byte("hello"))
+	out, err := sb.RunContext(context.Background(), "upcase", []byte("hello"))
 	if err != nil {
 		log.Fatal(err)
 	}

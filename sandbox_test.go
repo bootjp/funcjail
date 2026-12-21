@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package sandbox
 
 import (
@@ -9,6 +11,8 @@ import (
 )
 
 func init() {
+	Register("probe", func(data []byte) ([]byte, error) { return data, nil })
+
 	Register("reverse", func(data []byte) ([]byte, error) {
 		s := string(data)
 		runes := []rune(s)
@@ -44,19 +48,8 @@ func init() {
 }
 
 func TestNormalOperations(t *testing.T) {
-	// Skip if sandbox is not supported (reusing logic implicitly by running New and checking error)
-	// Or we can use the existing ensureXXX checks if we are in the same package.
-	// Since we are in package sandbox, we can see ensureDarwinSupported/ensureLinuxSupported if they are in the same package (yes).
-	// But they are in _test.go files, so they are available to tests in the same package.
-
-	// However, those functions are in files with build tags //go:build darwin or //go:build linux.
-	// TestNormalOperations is in a file without build tags (so it runs on all).
-	// Calling ensureDarwinSupported from here will fail to compile on Linux.
-
-	// Solution: Attempt to run. If it fails with "operation not permitted" etc, skip.
-	// Or just assume the environment is set up (since I just fixed it).
-
-	sb := New(Config{MemoryLimitBytes: 128 << 20})
+	ensureSupported(t)
+	sb := New(Config{})
 
 	// 1. String Manipulation
 	t.Run("StringReverse", func(t *testing.T) {
@@ -106,12 +99,12 @@ func TestNormalOperations(t *testing.T) {
 		// Red (0xffff, 0, 0) -> Sum 0xffff -> Avg 0x5555
 		c := decoded.At(5, 5)
 		r, g, b, _ := c.RGBA()
-		
+
 		// Expect r == g == b (grayscale)
 		if r != g || g != b {
 			t.Errorf("pixel is not grayscale: r=%d g=%d b=%d", r, g, b)
 		}
-		
+
 		// Expect approx 0x5555 (85 in 8-bit)
 		// 0x5555 +/- delta
 		expected := uint32(0x5555)

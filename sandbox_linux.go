@@ -3,204 +3,127 @@
 package sandbox
 
 import (
-	"bytes"
+	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-// Run implementation (for Linux)
-func (s *Sandbox) Run(name string, input []byte) ([]byte, error) {
-	selfExe, err := os.Executable()
+func (s *Sandbox) workerCommand(ctx context.Context) (*exec.Cmd, func(), error) {
+	executable, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get executable: %v", err)
+		return nil, nil, err
 	}
-
-	jailDir, err := os.MkdirTemp("", "sandbox_jail_*")
+	jail, err := os.MkdirTemp("", "go-sandbox-")
 	if err != nil {
-		return nil, fmt.Errorf("failed to create jail dir: %v", err)
+		return nil, nil, err
 	}
-	defer os.Remove(jailDir)
 
-	if err := setupJailFS(jailDir); err != nil {
-		return nil, fmt.Errorf("failed to set up jail fs: %v", err)
-	}
-	defer teardownJailFS(jailDir)
-
-	cmd := exec.Command(selfExe)
-	envExtras := map[string]string{
-		"SANDBOX_WORKER": "1",
-		"SANDBOX_FUNC":   name,
-		"SANDBOX_JAIL":   jailDir,
-	}
-	if s.config.MemoryLimitBytes > 0 {
-		envExtras["SANDBOX_MEM"] = fmt.Sprintf("%d", s.config.MemoryLimitBytes)
-	}
-	if s.config.MaxProcesses > 0 {
-		envExtras["SANDBOX_MAXPROC"] = fmt.Sprintf("%d", s.config.MaxProcesses)
-	}
-	cmd.Env = minimalEnv(envExtras)
-
-	stdin, _ := cmd.StdinPipe()
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	// Note: This field is Linux-specific, so it is only recognized during Linux builds.
+	// The parent never mounts anything. All mounts belong to this worker.
+	cmd := exec.CommandContext(ctx, executable)
+	cmd.Env = []string{"SANDBOX_JAIL=" + jail}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags: syscall.CLONE_NEWUSER |
-			syscall.CLONE_NEWNS |
-			syscall.CLONE_NEWPID |
-			syscall.CLONE_NEWNET |
-			syscall.CLONE_NEWIPC |
-			syscall.CLONE_NEWUTS,
-
-		UidMappings: []syscall.SysProcIDMap{
-			{ContainerID: 0, HostID: os.Getuid(), Size: 1},
-		},
-		GidMappings: []syscall.SysProcIDMap{
-			{ContainerID: 0, HostID: os.Getgid(), Size: 1},
-		},
-		// Avoid setgroups error on newer kernels.
-		GidMappingsEnableSetgroups: false,
+		Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWPID |
+			syscall.CLONE_NEWNET | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+		Pdeathsig:   syscall.SIGKILL,
 	}
-
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("sandbox start error: %v", err)
-	}
-
-	go func() {
-		defer stdin.Close()
-		stdin.Write(input)
-	}()
-
-	if err := cmd.Wait(); err != nil {
-		return nil, fmt.Errorf("execution error: %v, stderr: %s", err, stderr.String())
-	}
-
-	return stdout.Bytes(), nil
+	// Pdeathsig follows the thread that starts the worker.
+	runtime.LockOSThread()
+	return cmd, func() {
+		runtime.UnlockOSThread()
+		_ = os.Remove(jail)
+	}, nil
 }
 
-// Worker implementation (for Linux)
-func runWorker() {
+func runWorker() error {
 	runtime.GOMAXPROCS(1)
-
-	// Best-effort: prevent gaining new privileges inside the user namespace.
-	_ = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
-
-	jailDir := os.Getenv("SANDBOX_JAIL")
-	if err := syscall.Chdir(jailDir); err != nil {
-		fatal(err)
+	if err := setupJail(os.Getenv("SANDBOX_JAIL")); err != nil {
+		return fmt.Errorf("set up worker filesystem: %w", err)
 	}
-	if err := syscall.Chroot("."); err != nil {
-		fatal(err)
-	}
-	if err := syscall.Chdir("/"); err != nil {
-		fatal(err)
-	}
-
-	applyLimitsFromEnv()
-
-	funcName := os.Getenv("SANDBOX_FUNC")
-	fn, ok := getFunc(funcName)
-	if !ok {
-		fatal(fmt.Errorf("function not found: %s", funcName))
-	}
-
-	inputData, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		fatal(err)
-	}
-
-	outputData, err := fn(inputData)
-	if err != nil {
-		fatal(err)
-	}
-
-	os.Stdout.Write(outputData)
-	os.Exit(0)
-}
-
-func fatal(err error) {
-	fmt.Fprintf(os.Stderr, "Sandbox Error: %v\n", err)
-	os.Exit(1)
-}
-
-func minimalEnv(extra map[string]string) []string {
-	env := []string{
-		"PATH=/usr/bin:/bin",
-		"HOME=/tmp",
-		"LANG=C",
-	}
-	for k, v := range extra {
-		env = append(env, fmt.Sprintf("%s=%s", k, v))
-	}
-	return env
-}
-
-func applyLimitsFromEnv() {
-	if m := os.Getenv("SANDBOX_MEM"); m != "" {
-		if v, err := strconv.ParseUint(m, 10, 64); err == nil && v > 0 {
-			lim := unix.Rlimit{Cur: v, Max: v}
-			// Best-effort: address space and data segment.
-			_ = unix.Setrlimit(unix.RLIMIT_AS, &lim)
-			_ = unix.Setrlimit(unix.RLIMIT_DATA, &lim)
-			_ = unix.Setrlimit(unix.RLIMIT_RSS, &lim)
-		}
-	}
-	if p := os.Getenv("SANDBOX_MAXPROC"); p != "" {
-		if v, err := strconv.ParseUint(p, 10, 64); err == nil && v > 0 {
-			lim := unix.Rlimit{Cur: v, Max: v}
-			_ = unix.Setrlimit(unix.RLIMIT_NPROC, &lim)
-		}
-	}
-}
-
-func setupJailFS(jailDir string) error {
-	// Minimal /dev for Go runtime and general IO.
-	devDir := filepath.Join(jailDir, "dev")
-	if err := os.MkdirAll(devDir, 0o755); err != nil {
+	if err := applyWorkerLimits(); err != nil {
 		return err
 	}
-	binds := []struct {
-		src string
-		dst string
-	}{
-		{"/dev/null", "null"},
-		{"/dev/zero", "zero"},
-		{"/dev/urandom", "urandom"},
+	if err := dropWorkerPrivileges(); err != nil {
+		return fmt.Errorf("drop worker privileges: %w", err)
 	}
-	for _, b := range binds {
-		target := filepath.Join(devDir, b.dst)
-		if _, err := os.Stat(target); os.IsNotExist(err) {
-			if f, err := os.Create(target); err == nil {
-				f.Close()
-			} else {
-				return err
-			}
-		}
-		if err := syscall.Mount(b.src, target, "", syscall.MS_BIND, ""); err != nil {
-			return fmt.Errorf("bind %s: %w", b.src, err)
-		}
-	}
+	return runFunction()
+}
 
-	// Provide a writable /tmp isolated inside the jail.
-	if err := os.MkdirAll(filepath.Join(jailDir, "tmp"), 0o777); err != nil {
+func setupJail(root string) error {
+	if root == "" || !filepath.IsAbs(root) {
+		return fmt.Errorf("invalid jail path")
+	}
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		return fmt.Errorf("make worker mounts private: %w", err)
+	}
+	const restrictedMount = unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC
+	if err := unix.Mount("tmpfs", root, "tmpfs", restrictedMount, "size=1m,mode=0755"); err != nil {
+		return fmt.Errorf("mount worker root: %w", err)
+	}
+	for _, dirname := range []string{"dev", "tmp"} {
+		if err := os.Mkdir(filepath.Join(root, dirname), 0755); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"null", "zero", "urandom"} {
+		target := filepath.Join(root, "dev", name)
+		if err := os.WriteFile(target, nil, 0600); err != nil {
+			return err
+		}
+		if err := unix.Mount(filepath.Join("/dev", name), target, "", unix.MS_BIND, ""); err != nil {
+			return fmt.Errorf("bind worker device %s: %w", name, err)
+		}
+	}
+	if err := unix.Mount("tmpfs", filepath.Join(root, "tmp"), "tmpfs", restrictedMount, "size=32m,mode=0700"); err != nil {
+		return fmt.Errorf("mount worker scratch: %w", err)
+	}
+	if err := unix.Mount("", root, "", unix.MS_REMOUNT|unix.MS_RDONLY|restrictedMount, ""); err != nil {
+		return fmt.Errorf("make worker root read-only: %w", err)
+	}
+	if err := unix.Chroot(root); err != nil {
 		return err
+	}
+	return unix.Chdir("/")
+}
+
+func dropWorkerPrivileges() error {
+	// Apply thread-local controls to every Go thread before calling application code.
+	if err := allThreadsPrctl(unix.PR_SET_NO_NEW_PRIVS, 1); err != nil {
+		return err
+	}
+	for capability := uintptr(0); ; capability++ {
+		if _, err := unix.PrctlRetInt(unix.PR_CAPBSET_READ, capability, 0, 0, 0); err == unix.EINVAL {
+			break
+		} else if err != nil {
+			return err
+		}
+		if err := allThreadsPrctl(unix.PR_CAPBSET_DROP, capability); err != nil {
+			return err
+		}
+	}
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var empty [2]unix.CapUserData
+	_, _, errno := syscall.AllThreadsSyscall(syscall.SYS_CAPSET, uintptr(unsafe.Pointer(&header)), uintptr(unsafe.Pointer(&empty)), 0)
+	runtime.KeepAlive(&header)
+	runtime.KeepAlive(&empty)
+	if errno != 0 {
+		return errno
 	}
 	return nil
 }
 
-func teardownJailFS(jailDir string) {
-	// Best-effort unmount to avoid leaking mounts.
-	for _, p := range []string{"dev/null", "dev/zero", "dev/urandom"} {
-		_ = syscall.Unmount(filepath.Join(jailDir, p), 0)
+func allThreadsPrctl(option, value uintptr) error {
+	_, _, errno := syscall.AllThreadsSyscall6(syscall.SYS_PRCTL, option, value, 0, 0, 0, 0)
+	if errno != 0 {
+		return fmt.Errorf("prctl %d: %w", option, errno)
 	}
+	return nil
 }

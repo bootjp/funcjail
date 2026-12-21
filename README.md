@@ -1,61 +1,63 @@
 # go-sandbox
 
-Lightweight Go sandbox for running **untrusted input** inside a restricted worker process. The aim is to curb file, network, and process capabilities while keeping integration simple.
+Run registered Go functions in short-lived workers with bounded input, output, and execution time. The application and its registered functions are trusted code. Request data can be untrusted.
 
-## Out of Scope
-- Mitigating kernel / LXC / container runtime vulnerabilities.
-- Providing VM-grade isolation or defeating host escape chains.
+## Example
 
-## How it works
-- **Linux**: user/mount/UTS/IPC/net/PID namespaces, chroot into an empty dir with only minimal `/dev` and isolated `/tmp`; applies `PR_SET_NO_NEW_PRIVS` and rlimits for memory and process count.
-- **macOS**: `sandbox-exec` deny-default profile blocks network and restricts writes to stdout/stderr/null; rlimits enforce memory and process caps. Tests auto-skip when `sandbox-exec` is unavailable or blocked by policy.
-- **Env hygiene**: Parent environment is not inherited; a minimal PATH/HOME/LANG plus sandbox flags are passed.
-- **Function registry**: Register safe functions by name with `sandbox.Register`; registry is mutex-protected.
-
-## Quick start
 ```go
 package main
 
 import (
-	"fmt"
-	"log"
-	"strings"
+    "context"
+    "fmt"
+    "log"
+    "strings"
+    "time"
 
-	"github.com/bootjp/go-sandbox"
+    "github.com/bootjp/go-sandbox"
 )
 
-func processor(data []byte) ([]byte, error) {
-	return []byte(strings.ToUpper(string(data))), nil
-}
-
 func init() {
-	sandbox.Register("upcase", processor)
+    sandbox.Register("upcase", func(data []byte) ([]byte, error) {
+        return []byte(strings.ToUpper(string(data))), nil
+    })
 }
 
 func main() {
-	sb := sandbox.New(sandbox.Config{
-		MemoryLimitBytes: 128 << 20, // 128 MiB
-		MaxProcesses:     64,
-	})
-	out, err := sb.Run("upcase", []byte("hello"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println(string(out)) // "HELLO"
+    sb := sandbox.New(sandbox.Config{
+        Timeout:        2 * time.Second,
+        MaxInputBytes:  4096,
+        MaxOutputBytes: 4096,
+    })
+    out, err := sb.RunContext(context.Background(), "upcase", []byte("hello"))
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println(string(out))
 }
 ```
 
-## Requirements
-- Go 1.22+
-- Linux: user namespaces and bind mounts enabled (tests skip if kernel forbids).
-- macOS: `sandbox-exec` available.
+Call `New` early in `main` after registration. Workers re-execute the same binary, so trusted code in package initializers and code before `New` also run in the worker. Keep initialization small and avoid opening resources before the worker dispatch. Keep the function name and configuration under application control.
 
-## Testing
-```
-go test ./...
-```
-GitHub Actions runs on `ubuntu-latest` and `macos-latest`; tests skip when the host disallows required isolation features.
+## Behavior
 
-## Caveats
-- Not a drop-in replacement for containers/VMs; do not use for high-risk malware analysis without additional layers.
-- Limits are best-effort; verify behavior on your deployment kernel/security policy.
+- The default deadline is 30 seconds. `RunContext` also honors the caller's deadline and cancellation. `Run` uses the configured deadline.
+- Input and the worker result each default to a 64 MiB cap. The result travels on a dedicated pipe and worker stdout is discarded. An oversized result or a failed worker returns an error with no result. Worker diagnostics are capped at 4 KiB.
+- `MemoryLimitBytes` is an optional virtual address-space limit. It does not measure resident memory or include a process tree. Setting a limit the OS rejects stops the worker before running the function. Use a container memory limit for aggregate memory.
+- `MaxProcesses` defaults to 64 and sets the OS per-user process limit. The scope and exemptions depend on the kernel and real UID. Use a container PID limit for an aggregate process-tree budget.
+
+## Platforms and isolation
+
+- **Linux** requires a pure-Go binary (`CGO_ENABLED=0`) with user, mount, PID, network, IPC and UTS namespaces permitted by the host. Workers use a read-only temporary root, a 32 MiB writable `/tmp`, and minimal devices. Mounts live in the worker's namespace. The worker sets no-new-privileges and drops capabilities before calling the registered function. Terminating the namespace init reaps processes in that PID namespace.
+- **macOS** uses Apple's `sandbox-exec` and its system profile. It denies network access and denies regular filesystem writes and allows the null device. The per-call working directory is empty. Read rules depend on the system profile. This backend is suitable for local development where that policy is acceptable. Some macOS versions reject requested address-space limits, in which case the invocation fails.
+- Namespace, mount, profile and resource-limit setup failures stop the worker. The library has no unisolated fallback. Test compatibility with the exact policy of any outer container runtime.
+- The worker is an application hardening layer. Keep OS and container protections in place. Isolation does not guarantee containment of kernel or runtime vulnerabilities. The response is untrusted if the worker has been compromised.
+
+## Tests
+
+```sh
+CGO_ENABLED=0 go test ./...
+SANDBOX_REQUIRE_SUPPORTED=1 CGO_ENABLED=0 go test ./...
+```
+
+The second command requires the worker to start and exercises the isolation checks. On hosts that block sandbox creation the first command still runs process-independent tests.

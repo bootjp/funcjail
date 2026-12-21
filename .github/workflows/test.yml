@@ -20,5 +20,17 @@ jobs:
         with:
           go-version: "1.22.x"
 
-      - name: Run tests
-        run: go test ./...
+      - name: Run isolation tests
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          SANDBOX_REQUIRE_SUPPORTED: "1"
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            setting=kernel.apparmor_restrict_unprivileged_userns
+            if current=$(sysctl -n "$setting" 2>/dev/null) && [[ "$current" != 0 ]]; then
+              trap 'sudo sysctl -q -w "$setting=$current"' EXIT
+              sudo sysctl -q -w "$setting=0"
+            fi
+          fi
+          go test ./...
