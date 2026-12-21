@@ -27,6 +27,7 @@ func TestClampWorkerLimit(t *testing.T) {
 }
 
 func TestWorkerTempDirResolvesSymlinkBeforeParent(t *testing.T) {
+	t.Setenv("TMPDIR", "") // Create fixtures independently of the caller's TMPDIR.
 	root := t.TempDir()
 	target := filepath.Join(root, "external", "child")
 	if err := os.MkdirAll(target, 0700); err != nil {
@@ -52,6 +53,7 @@ func TestWorkerTempDirResolvesSymlinkBeforeParent(t *testing.T) {
 }
 
 func TestRelativeWorkerTempDirUsesPhysicalWorkingDirectory(t *testing.T) {
+	t.Setenv("TMPDIR", "") // Create fixtures independently of the caller's TMPDIR.
 	root := t.TempDir()
 	dir := filepath.Join(root, "real", "cwd")
 	scratch := filepath.Join(root, "real", "scratch")
