@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bootjp/go-sandbox"
+	"github.com/bootjp/funcjail"
 )
 
 func processor(data []byte) ([]byte, error) {
@@ -15,11 +15,11 @@ func processor(data []byte) ([]byte, error) {
 }
 
 func init() {
-	sandbox.Register("upcase", processor)
+	funcjail.Register("upcase", processor)
 }
 
 func main() {
-	sb := sandbox.New(sandbox.Config{
+	sb := funcjail.New(funcjail.Config{
 		Timeout:        2 * time.Second,
 		MaxInputBytes:  4096,
 		MaxOutputBytes: 4096,

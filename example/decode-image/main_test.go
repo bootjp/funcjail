@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bootjp/go-sandbox"
+	"github.com/bootjp/funcjail"
 )
 
 func TestMain(m *testing.M) {
 	if os.Getenv("SANDBOX_WORKER") == "1" {
-		sandbox.New(sandbox.Config{})
+		funcjail.New(funcjail.Config{})
 		os.Exit(1)
 	}
 	os.Exit(m.Run())
@@ -32,7 +32,7 @@ func TestDecodeImage(t *testing.T) {
 	src := image.NewNRGBA(image.Rect(0, 0, 2, 1))
 	pixel := color.NRGBA{R: 130, G: 60, B: 20, A: 128}
 	src.SetNRGBA(0, 0, pixel)
-	sb := sandbox.New(sandbox.Config{
+	sb := funcjail.New(funcjail.Config{
 		Timeout:        5 * time.Second,
 		MaxInputBytes:  maxInputBytes,
 		MaxOutputBytes: headerSize + 4*maxPixels,

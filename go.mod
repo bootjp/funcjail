@@ -1,4 +1,4 @@
-module github.com/bootjp/go-sandbox
+module github.com/bootjp/funcjail
 
 go 1.22
 

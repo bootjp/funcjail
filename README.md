@@ -14,17 +14,17 @@ import (
     "strings"
     "time"
 
-    "github.com/bootjp/go-sandbox"
+    "github.com/bootjp/funcjail"
 )
 
 func init() {
-    sandbox.Register("upcase", func(data []byte) ([]byte, error) {
+    funcjail.Register("upcase", func(data []byte) ([]byte, error) {
         return []byte(strings.ToUpper(string(data))), nil
     })
 }
 
 func main() {
-    sb := sandbox.New(sandbox.Config{
+    sb := funcjail.New(funcjail.Config{
         Timeout:        2 * time.Second,
         MaxInputBytes:  4096,
         MaxOutputBytes: 4096,
@@ -41,7 +41,7 @@ func main() {
 
 Run the checked-in example with `CGO_ENABLED=0 go run ./example`. It prints `HELLO`. This call has a one-second deadline. The sandbox's two-second setting caps any calls with a longer deadline.
 
-Use `errors.Is` to distinguish `sandbox.ErrInputLimit`, `sandbox.ErrOutputLimit`, `context.Canceled`, and `context.DeadlineExceeded`.
+Use `errors.Is` to distinguish `funcjail.ErrInputLimit`, `funcjail.ErrOutputLimit`, `context.Canceled`, and `context.DeadlineExceeded`.
 
 Call `New` early in `main` after registration. Workers re-execute the same binary, so trusted code in package initializers and code before `New` also run in the worker. Keep initialization small and avoid opening resources before the worker dispatch. Keep the function name and configuration under application control.
 

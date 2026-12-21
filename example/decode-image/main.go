@@ -14,7 +14,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/bootjp/go-sandbox"
+	"github.com/bootjp/funcjail"
 )
 
 const (
@@ -25,11 +25,11 @@ const (
 )
 
 func init() {
-	sandbox.Register(decodeFunction, decodePixels)
+	funcjail.Register(decodeFunction, decodePixels)
 }
 
 func main() {
-	sb := sandbox.New(sandbox.Config{
+	sb := funcjail.New(funcjail.Config{
 		Timeout:        2 * time.Second,
 		MaxInputBytes:  maxInputBytes,
 		MaxOutputBytes: headerSize + 4*maxPixels,
@@ -70,7 +70,7 @@ func decodePixels(encoded []byte) ([]byte, error) {
 	return pixels, nil
 }
 
-func decodeImage(ctx context.Context, sb *sandbox.Sandbox, input io.Reader) (*image.NRGBA, error) {
+func decodeImage(ctx context.Context, sb *funcjail.Sandbox, input io.Reader) (*image.NRGBA, error) {
 	encoded, err := io.ReadAll(io.LimitReader(input, maxInputBytes+1))
 	if err != nil {
 		return nil, err
