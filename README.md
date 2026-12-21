@@ -1,6 +1,6 @@
-# go-sandbox
+# FuncJail
 
-Run registered Go functions in short-lived workers with bounded input, output, and execution time. The application and its registered functions are trusted code. Request data can be untrusted.
+Run trusted, registered Go functions in short-lived child processes to handle untrusted input. Each call has bounded input, output, and execution time.
 
 ## Example
 
@@ -72,12 +72,22 @@ The worker checks the pixel count before decoding. It returns the dimensions and
 - `MemoryLimitBytes` is an optional virtual address-space limit. It does not measure resident memory or include a process tree. Setting a limit the OS rejects stops the worker before running the function. Use a container memory limit for aggregate memory.
 - `MaxProcesses` defaults to 64 and sets the OS per-user process limit. The scope and exemptions depend on the kernel and real UID. Use a container PID limit for an aggregate process-tree budget.
 
-## Platforms and isolation
+## Threat model
 
-- **Linux** requires a pure-Go binary (`CGO_ENABLED=0`) with user, mount, PID, network, IPC and UTS namespaces permitted by the host. Workers use a read-only temporary root, a 32 MiB writable `/tmp`, and minimal devices. Mounts live in the worker's namespace. The worker sets no-new-privileges and drops capabilities before calling the registered function. Terminating the namespace init reaps processes in that PID namespace.
-- **macOS** uses Apple's `sandbox-exec` and its system profile. It denies network access and denies regular filesystem writes and allows the null device. The per-call working directory is empty. Read rules depend on the system profile. This backend is suitable for local development where that policy is acceptable. Some macOS versions reject requested address-space limits, in which case the invocation fails.
-- Namespace, mount, profile and resource-limit setup failures stop the worker. The library has no unisolated fallback. Test compatibility with the exact policy of any outer container runtime.
-- The worker is an application hardening layer. Keep OS and container protections in place. Isolation does not guarantee containment of kernel or runtime vulnerabilities. The response is untrusted if the worker has been compromised.
+The caller, registered functions, and start-up code are trusted. Each invocation starts a separate worker to process untrusted bytes. On Linux the worker uses OS namespaces and a read-only temporary root with a bounded writable scratch area. It sets no-new-privileges and drops capabilities before invoking the registered function. The macOS backend uses the operating system's Seatbelt profile.
+
+Sandbox setup failures stop the worker before invoking the function. Worker output remains untrusted if the worker is compromised. Callers should validate it before parsing, serving, or storing it. Close sensitive descriptors before dispatch, keep startup code small, and retain the outer OS or container security policy. This layer shares its host kernel and relies on that kernel and the outer runtime for protection against escape. Use container or OS controls for aggregate resource limits across concurrent workers.
+
+## Platform support
+
+| Environment | Requirements and verification |
+| --- | --- |
+| Native Linux | Build with `CGO_ENABLED=0`. The host must permit the worker's namespace and mount operations. Tested in Ubuntu CI and a native Linux ARM64 VM. Worker setup fails when host policy disallows those operations. Ubuntu CI temporarily adjusts AppArmor user-namespace restrictions on its disposable runner for the native isolation test. |
+| macOS | Requires Apple's `sandbox-exec`. The profile denies network access and regular filesystem writes and allows the null device. Read access depends on the OS profile. Intended for local development and tested in macOS CI. Requested address-space limits may be rejected by the OS. |
+| gVisor | An ARM64 pod with non-root execution, `RuntimeDefault` seccomp, a read-only root, and all capabilities dropped rejected worker startup. Keep the outer policy in place and check compatibility on the exact target before adopting. |
+| Other operating systems | Worker startup returns an unsupported-platform error. |
+
+Report security concerns via the [security policy](SECURITY.md).
 
 ## Tests
 
@@ -87,3 +97,7 @@ SANDBOX_REQUIRE_SUPPORTED=1 CGO_ENABLED=0 go test ./...
 ```
 
 The second command requires the worker to start and exercises the isolation checks. On hosts that block sandbox creation the first command still runs process-independent tests.
+
+## License
+
+[MIT](LICENSE)
