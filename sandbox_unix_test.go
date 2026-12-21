@@ -3,6 +3,8 @@
 package funcjail
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -21,5 +23,30 @@ func TestClampWorkerLimit(t *testing.T) {
 		if got := clampWorkerLimit(inherited, tc.requested); got != tc.expected {
 			t.Errorf("clampWorkerLimit(%+v, %d) = %+v, want %+v", inherited, tc.requested, got, tc.expected)
 		}
+	}
+}
+
+func TestWorkerTempDirResolvesSymlinkBeforeParent(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "external", "child")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", link+string(os.PathSeparator)+"..")
+	got, err := makeWorkerTempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(got) })
+	want, err := filepath.EvalSymlinks(filepath.Dir(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(got) != want {
+		t.Fatalf("worker temporary directory = %q, want it under %q", got, want)
 	}
 }

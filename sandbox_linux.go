@@ -21,11 +21,7 @@ func (s *Sandbox) workerCommand(ctx context.Context) (*exec.Cmd, func(), error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	tempDir, err := filepath.Abs(os.TempDir())
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolve worker temporary directory: %w", err)
-	}
-	jail, err := os.MkdirTemp(tempDir, "go-sandbox-")
+	jail, err := makeWorkerTempDir()
 	if err != nil {
 		return nil, nil, err
 	}

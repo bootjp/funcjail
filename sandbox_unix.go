@@ -5,10 +5,24 @@ package funcjail
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"golang.org/x/sys/unix"
 )
+
+func makeWorkerTempDir() (string, error) {
+	// Resolve links before converting to an absolute path, which cleans "..".
+	base, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return "", fmt.Errorf("resolve worker temporary directory: %w", err)
+	}
+	base, err = filepath.Abs(base)
+	if err != nil {
+		return "", fmt.Errorf("find absolute worker temporary directory: %w", err)
+	}
+	return os.MkdirTemp(base, "go-sandbox-")
+}
 
 func applyWorkerLimits() error {
 	for _, entry := range []struct {

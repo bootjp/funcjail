@@ -105,7 +105,7 @@ CGO_ENABLED=0 go test ./...
 SANDBOX_REQUIRE_SUPPORTED=1 CGO_ENABLED=0 go test ./...
 ```
 
-The second command requires the worker to start and exercises the isolation checks. The first command permits skips for specific, recognized environment restrictions. Ambiguous worker startup errors fail the test.
+The second command requires the worker to start and exercises both the isolation checks and the PNG/JPEG example. The first command skips the example’s real-worker test and permits skips for specific, recognized environment restrictions. Ambiguous worker startup errors fail the test.
 
 ## License
 

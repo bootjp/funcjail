@@ -36,25 +36,16 @@ func (s *Sandbox) workerCommand(ctx context.Context) (*exec.Cmd, func(), error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	tempDir, err := filepath.Abs(os.TempDir())
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolve worker temporary directory: %w", err)
-	}
-	scratch, err := os.MkdirTemp(tempDir, "go-sandbox-")
+	scratch, err := makeWorkerTempDir()
 	if err != nil {
 		return nil, nil, err
 	}
 	cleanup := func() { _ = os.Remove(scratch) }
-	resolved, err := filepath.EvalSymlinks(scratch)
-	if err != nil {
-		cleanup()
-		return nil, nil, err
-	}
 
 	profile := fmt.Sprintf(sandboxProfile, strconv.Quote(executable), strconv.Quote(executable))
 	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-p", profile, executable)
-	cmd.Env = []string{"TMPDIR=" + resolved}
-	cmd.Dir = resolved
+	cmd.Env = []string{"TMPDIR=" + scratch}
+	cmd.Dir = scratch
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); errors.Is(err, syscall.ESRCH) {
