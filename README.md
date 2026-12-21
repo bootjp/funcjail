@@ -45,6 +45,26 @@ Use `errors.Is` to distinguish `sandbox.ErrInputLimit`, `sandbox.ErrOutputLimit`
 
 Call `New` early in `main` after registration. Workers re-execute the same binary, so trusted code in package initializers and code before `New` also run in the worker. Keep initialization small and avoid opening resources before the worker dispatch. Keep the function name and configuration under application control.
 
+## Decode an image in a worker
+
+The [image example](example/decode-image/main.go) accepts PNG or JPEG from stdin and returns an `*image.NRGBA` to the caller.
+
+```sh
+CGO_ENABLED=0 go run ./example/decode-image < input.png
+```
+
+The application calls `decodeImage` with the request context and an `io.Reader`:
+
+```go
+img, err := decodeImage(ctx, sb, request.Body)
+if err != nil {
+    return err
+}
+bounds := img.Bounds()
+```
+
+The worker checks the pixel count before decoding. It returns the dimensions and straight-alpha pixel bytes. The caller checks both dimensions and the exact byte count before constructing `image.NRGBA`. The compressed image stays in the worker's decoder. The caller receives untrusted pixel data and raw pixels may take more space than the original file.
+
 ## Behavior
 
 - The default deadline is 30 seconds. `RunContext` also honors the caller's deadline and cancellation. `Run` uses the configured deadline.
