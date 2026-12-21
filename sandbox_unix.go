@@ -12,14 +12,23 @@ import (
 )
 
 func makeWorkerTempDir() (string, error) {
-	// Resolve links before converting to an absolute path, which cleans "..".
-	base, err := filepath.EvalSymlinks(os.TempDir())
+	base := os.TempDir()
+	if !filepath.IsAbs(base) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("find worker working directory: %w", err)
+		}
+		// A logical PWD can contain symlinks. Resolve it before interpreting
+		// a relative TMPDIR, and keep ".." intact until links are resolved.
+		cwd, err = filepath.EvalSymlinks(cwd)
+		if err != nil {
+			return "", fmt.Errorf("resolve worker working directory: %w", err)
+		}
+		base = cwd + string(os.PathSeparator) + base
+	}
+	base, err := filepath.EvalSymlinks(base)
 	if err != nil {
 		return "", fmt.Errorf("resolve worker temporary directory: %w", err)
-	}
-	base, err = filepath.Abs(base)
-	if err != nil {
-		return "", fmt.Errorf("find absolute worker temporary directory: %w", err)
 	}
 	return os.MkdirTemp(base, "go-sandbox-")
 }

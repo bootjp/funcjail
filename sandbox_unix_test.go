@@ -50,3 +50,45 @@ func TestWorkerTempDirResolvesSymlinkBeforeParent(t *testing.T) {
 		t.Fatalf("worker temporary directory = %q, want it under %q", got, want)
 	}
 }
+
+func TestRelativeWorkerTempDirUsesPhysicalWorkingDirectory(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "real", "cwd")
+	scratch := filepath.Join(root, "real", "scratch")
+	for _, path := range []string{dir, scratch} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(old); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Setenv("PWD", alias)
+	t.Setenv("TMPDIR", "../scratch")
+
+	got, err := makeWorkerTempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(got) })
+	want, err := filepath.EvalSymlinks(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(got) != want {
+		t.Fatalf("worker temporary directory = %q, want it under %q", got, want)
+	}
+}
