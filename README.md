@@ -2,7 +2,20 @@
 
 Run trusted, registered Go functions in short-lived child processes to handle untrusted input. Each call has bounded input, output, and execution time.
 
-## Example
+## Quick start
+
+FuncJail builds with Go 1.22 or later. Use a supported Go release with the latest security patches for applications that process untrusted input. Run the commands below from the repository root. On Linux, build with `CGO_ENABLED=0` and use a host that permits the worker's namespace and mount operations. On macOS, the worker requires `/usr/bin/sandbox-exec`. The parent process needs a writable temporary directory. See [platform support](#platform-support) if the worker cannot start.
+
+Run the bundled example:
+
+```sh
+CGO_ENABLED=0 go run ./example
+# HELLO
+```
+
+To add FuncJail to your own Go module, run `go get github.com/bootjp/funcjail` from that module.
+
+## Minimal program
 
 ```go
 package main
@@ -39,38 +52,35 @@ func main() {
 }
 ```
 
-Run the checked-in example with `CGO_ENABLED=0 go run ./example`. It prints `HELLO`. This call has a one-second deadline. The sandbox's two-second setting caps any calls with a longer deadline.
+The example prints `HELLO`. This call has a one-second deadline. The sandbox's two-second setting caps any calls with a longer deadline.
 
 Use `errors.Is` to distinguish `funcjail.ErrInputLimit`, `funcjail.ErrOutputLimit`, `context.Canceled`, and `context.DeadlineExceeded`.
 
-Call `New` early in `main` after registration. Workers re-execute the same binary, so trusted code in package initializers and code before `New` also run in the worker. Keep initialization small and avoid opening resources before the worker dispatch. Keep the function name and configuration under application control.
+Workers re-execute the same binary and register the same functions in `init`. Call `New` early in `main`. In the child it sets up the sandbox, runs the registered function, and exits. Open listeners or other resources after `New` returns in the parent. Keep the function name and configuration under application control.
 
 ## Decode an image in a worker
 
 The [image example](example/decode-image/main.go) accepts PNG or JPEG from stdin and returns an `*image.NRGBA` to the caller.
 
 ```sh
-CGO_ENABLED=0 go run ./example/decode-image < input.png
+CGO_ENABLED=0 go run ./example/decode-image < example/decode-image/testdata/sample.png
+# *image.NRGBA 2x1
 ```
 
-For HTTP, set the body read deadline at the server. The worker deadline starts after the body has been read.
+To try the same decoder over HTTP, start the example on loopback:
 
-```go
-server := &http.Server{
-    Addr:        ":8080",
-    ReadTimeout: 5 * time.Second,
-    Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-        img, err := decodeImage(r.Context(), sb, r.Body)
-        if err != nil {
-            http.Error(w, "image could not be decoded", http.StatusBadRequest)
-            return
-        }
-        fmt.Fprintln(w, img.Bounds())
-    }),
-}
+```sh
+CGO_ENABLED=0 go run ./example/decode-image -http-port 8080
 ```
 
-For other inputs, including the CLI's stdin, the source controls how long reads can block. The example applies its 8 MiB input size limit to every reader, and the worker deadline applies to conversion.
+In another terminal, POST the raw PNG or JPEG bytes:
+
+```sh
+curl --fail-with-body --data-binary @example/decode-image/testdata/sample.png http://127.0.0.1:8080/
+# (0,0)-(2,1)
+```
+
+Both modes cap the encoded image at 8 MiB. The HTTP server allows five seconds to read the request, including the body, and returns HTTP 413 if the input exceeds the cap. A body read timeout returns 408. Once the input is read, the two-second worker deadline covers worker startup and decoding, with HTTP 504 on expiry. Other processing failures share a generic HTTP 500 response because the sample has no typed error protocol for decoder failures. In CLI mode, stdin can block until the input source finishes.
 
 The worker checks the pixel count before decoding. It returns the dimensions and straight-alpha pixel bytes. The caller checks both dimensions and the exact byte count before constructing `image.NRGBA`. The compressed image stays in the worker's decoder. The caller receives untrusted pixel data and raw pixels may take more space than the original file.
 

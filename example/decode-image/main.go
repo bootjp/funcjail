@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
+	"flag"
 	"fmt"
 	"image"
 	"image/draw"
@@ -11,6 +13,8 @@ import (
 	_ "image/png"
 	"io"
 	"log"
+	"net"
+	"net/http"
 	"os"
 	"time"
 
@@ -34,11 +38,44 @@ func main() {
 		MaxInputBytes:  maxInputBytes,
 		MaxOutputBytes: headerSize + 4*maxPixels,
 	})
+	httpPort := flag.Int("http-port", 0, "listen on this loopback port instead of reading stdin")
+	flag.Parse()
+	if *httpPort != 0 {
+		server := &http.Server{
+			Addr:         fmt.Sprintf("127.0.0.1:%d", *httpPort),
+			ReadTimeout:  5 * time.Second,
+			WriteTimeout: 10 * time.Second,
+			Handler:      imageHandler(sb),
+		}
+		log.Printf("listening on http://%s", server.Addr)
+		log.Fatal(server.ListenAndServe())
+	}
 	img, err := decodeImage(context.Background(), sb, os.Stdin)
 	if err != nil {
 		log.Fatal(err)
 	}
 	fmt.Printf("%T %dx%d\n", img, img.Bounds().Dx(), img.Bounds().Dy())
+}
+
+func imageHandler(sb *funcjail.Sandbox) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /{$}", func(w http.ResponseWriter, r *http.Request) {
+		img, err := decodeImage(r.Context(), sb, r.Body)
+		var readError net.Error
+		switch {
+		case err == nil:
+			fmt.Fprintln(w, img.Bounds())
+		case errors.Is(err, funcjail.ErrInputLimit):
+			http.Error(w, "image exceeds the input limit", http.StatusRequestEntityTooLarge)
+		case errors.Is(err, context.DeadlineExceeded):
+			http.Error(w, "image worker timed out", http.StatusGatewayTimeout)
+		case errors.As(err, &readError) && readError.Timeout():
+			http.Error(w, "request body read timed out", http.StatusRequestTimeout)
+		default:
+			http.Error(w, "image processing failed", http.StatusInternalServerError)
+		}
+	})
+	return mux
 }
 
 func decodePixels(encoded []byte) ([]byte, error) {
