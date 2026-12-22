@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
-	"github.com/bootjp/go-sandbox"
+	"github.com/bootjp/funcjail"
 )
 
 func processor(data []byte) ([]byte, error) {
@@ -13,15 +15,18 @@ func processor(data []byte) ([]byte, error) {
 }
 
 func init() {
-	sandbox.Register("upcase", processor)
+	funcjail.Register("upcase", processor)
 }
 
 func main() {
-	sb := sandbox.New(sandbox.Config{
-		MemoryLimitBytes: 128 << 20, // 128 MiB
-		MaxProcesses:     64,
+	sb := funcjail.New(funcjail.Config{
+		Timeout:        2 * time.Second,
+		MaxInputBytes:  4096,
+		MaxOutputBytes: 4096,
 	})
-	out, err := sb.Run("upcase", []byte("hello"))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := sb.RunContext(ctx, "upcase", []byte("hello"))
 	if err != nil {
 		log.Fatal(err)
 	}

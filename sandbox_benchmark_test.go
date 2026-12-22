@@ -1,4 +1,6 @@
-package sandbox
+//go:build linux || darwin
+
+package funcjail
 
 import (
 	"testing"
@@ -11,9 +13,10 @@ func init() {
 }
 
 func BenchmarkSandboxOverhead(b *testing.B) {
-	sb := New(Config{MemoryLimitBytes: 128 << 20})
+	ensureSupported(b)
+	sb := New(Config{})
 	data := []byte("hello")
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, err := sb.Run("bench_noop", data); err != nil {
@@ -28,7 +31,7 @@ func BenchmarkNative(b *testing.B) {
 	if !ok {
 		b.Fatal("bench_noop not registered")
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, err := fn(data); err != nil {
